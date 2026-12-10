@@ -1,6 +1,7 @@
 # Copy to config.toml (git-ignored) and replace every PLACEHOLDER value.
-# Find WMATA stop codes on a stop's sign or at https://buseta.wmata.com/ ; GTFS stop_ids
-# come from stops.txt in WMATA's static bus GTFS (match the stop_code column).
+# Find WMATA stop codes on a stop's sign or at https://buseta.wmata.com/ . The gtfs_* IDs
+# come from stops.txt in WMATA's static bus GTFS (match the stop_code column); as of
+# late 2026 WMATA's GTFS stop_id is the same 7-digit number as the stop code.
 enabled = false           # set true once the device test and your schedule are confirmed
 timezone = "America/New_York"
 weekdays = [0, 1, 2, 3, 4] # Monday = 0
@@ -20,7 +21,8 @@ app_name = "school_bus"
 route = "X2"                        # PLACEHOLDER route (letters/digits the 3x5 font supports)
 stop_id = "1000001"                 # PLACEHOLDER: 7-digit WMATA stop code where you board
 destination_stop_id = "1000002"     # PLACEHOLDER: stop code where you get off
-gtfs_destination_stop_id = "1234"   # PLACEHOLDER: GTFS stop_id of that same destination stop
+gtfs_stop_id = "1000001"            # PLACEHOLDER: GTFS stop_id of the boarding stop
+gtfs_destination_stop_id = "1000002" # PLACEHOLDER: GTFS stop_id of the destination stop
 direction_text = "East to Example"  # PLACEHOLDER: WMATA's exact DirectionText for your direction
 color = "#52C7D9"
 min_minutes = 2                     # hide buses closer than this (too late to reach the stop)
@@ -29,7 +31,8 @@ min_minutes = 2                     # hide buses closer than this (too late to r
 route = "S9"
 stop_id = "1000003"
 destination_stop_id = "1000004"
-gtfs_destination_stop_id = "5678"
+gtfs_stop_id = "1000003"
+gtfs_destination_stop_id = "1000004"
 direction_text = "North to Example"
 color = "#E8AD55"
 min_minutes = 4

@@ -14,8 +14,9 @@ Python 3.11+, standard library only. It uses the clock's stock firmware and its 
 
 A small always-on computer on your home network (a Raspberry Pi Zero 2 W works well) polls WMATA about every 30 seconds and pushes a pixel image to the clock's local API.
 
-- **Countdowns** come from WMATA's next-bus API.
-- **Destination times** come from WMATA's GTFS-RT trip-update feed, joined to the countdowns by trip ID. The next-bus API alone lists only about three buses per stop, so at the destination stop it rarely includes your bus.
+- **Countdowns and destination times** both come from WMATA's GTFS-RT trip-update feed (the standard feed transit apps use), read from the same trip so the two times always describe the same bus.
+- **Fallback for older configs:** without `gtfs_stop_id`, countdowns come from WMATA's older next-bus API instead. It lists only about three buses per stop and has had multi-day outages, so set `gtfs_stop_id`.
+- **No data, no numbers:** if the feed is down or stale, the screen says NO DATA / CHECK APP.
 - **No guessing:** trips without a fresh, consistent destination prediction show `-:--` instead of an estimate.
 - **Screen pixels** are drawn with a built-in 3x5 bitmap font, because the firmware's own text rendering drops spaces.
 
@@ -27,7 +28,7 @@ A small always-on computer on your home network (a Raspberry Pi Zero 2 W works w
 2. **Configure:** `cp config.example.toml config.toml` and replace every PLACEHOLDER value. You'll need:
    - your clock's IP
    - each route's boarding and destination stop codes
-   - the destination's GTFS `stop_id`, from `stops.txt` in WMATA's static bus GTFS
+   - the GTFS `stop_id` of both stops, from `stops.txt` in WMATA's static bus GTFS (currently the same as the stop code)
    - WMATA's exact `DirectionText` for your direction
    - your time window and school calendar
 

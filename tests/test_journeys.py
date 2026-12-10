@@ -136,6 +136,7 @@ class TripUpdateFeedTests(unittest.TestCase):
     def setUp(self):
         self.config = tomllib.loads((Path(__file__).resolve().parent / "fixture_config.toml").read_text())
         self.j = self.config["journeys"][0]
+        self.j.pop("gtfs_stop_id")  # these cover boarding times from the next-bus API
         self.dropoff = self.j["gtfs_destination_stop_id"]
         self.stamp = int(datetime.now().timestamp())
 
@@ -217,6 +218,70 @@ class TripUpdateFeedTests(unittest.TestCase):
     def test_example_config_has_gtfs_ids(self):
         app.validate(self.config)
         self.assertTrue(all("gtfs_destination_stop_id" in j for j in self.config["journeys"]))
+
+
+class FeedOnlyTests(unittest.TestCase):
+    """With gtfs_stop_id set, both times come from the feed; the next-bus API is unused."""
+    def setUp(self):
+        self.config = tomllib.loads((Path(__file__).resolve().parent / "fixture_config.toml").read_text())
+        self.j = self.config["journeys"][0]
+        self.board, self.dropoff = self.j["gtfs_stop_id"], self.j["gtfs_destination_stop_id"]
+        self.stamp = int(datetime.now().timestamp())
+
+    def collect(self, raw):
+        def fetch(stop, key):
+            raise AssertionError("next-bus API must not be called in feed-only mode")
+        def fetch_trips(key):
+            if isinstance(raw, Exception):
+                raise raw
+            return raw
+        return app.collect([self.j], "k", fetch, fetch_trips)[0]
+
+    def at(self, epoch):
+        return datetime.fromtimestamp(epoch).astimezone()
+
+    def test_fixture_config_is_feed_only(self):
+        app.validate(self.config)
+        self.assertTrue(all("gtfs_stop_id" in j for j in self.config["journeys"]))
+
+    def test_both_times_come_from_the_same_trip(self):
+        raw = feed(self.stamp, [
+            ("b", "D5X", "2", {self.board: self.stamp + 900, self.dropoff: self.stamp + 2400}),
+            ("a", "D5X", "1", {self.board: self.stamp + 365, self.dropoff: self.stamp + 1687}),
+            ("x", "D6X", "3", {self.board: self.stamp + 60, self.dropoff: self.stamp + 600}),
+        ])
+        result = self.collect(raw)["predictions"]
+        self.assertEqual([(p["arrival_at"], p["dropoff_at"]) for p in result], [
+            (self.at(self.stamp + 365), self.at(self.stamp + 1687)),
+            (self.at(self.stamp + 900), self.at(self.stamp + 2400)),
+        ])
+
+    def test_more_than_three_buses_available(self):
+        raw = feed(self.stamp, [(str(i), "D5X", str(i), {self.board: self.stamp + 300 * i})
+                                for i in range(1, 6)])
+        self.assertEqual(len(self.collect(raw)["predictions"]), app.SPARE_TRIPS)
+
+    def test_departed_bus_dropped_but_dropoff_only_trip_ignored(self):
+        raw = feed(self.stamp, [
+            ("gone", "D5X", "1", {self.board: self.stamp - 120, self.dropoff: self.stamp + 900}),
+            ("past", "D5X", "2", {self.dropoff: self.stamp + 300}),
+            ("next", "D5X", "3", {self.board: self.stamp + 600}),
+        ])
+        result = self.collect(raw)["predictions"]
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["arrival_at"], self.at(self.stamp + 600))
+        self.assertIsNone(result[0]["dropoff_at"])
+
+    def test_failed_or_stale_feed_says_no_data(self):
+        for raw in [TimeoutError(), b"\xff\xff\xff", feed(self.stamp - 600, [])]:
+            snapshot = self.collect(raw)
+            self.assertIsNone(snapshot["predictions"])
+            self.assertEqual(app.pixels_for(self.j, snapshot, snapshot["at"], "America/New_York"),
+                             app.pixels_for(self.j, {"at": snapshot["at"], "predictions": None},
+                                            snapshot["at"], "America/New_York"))
+
+    def test_empty_feed_is_no_buses_not_no_data(self):
+        self.assertEqual(self.collect(feed(self.stamp, []))["predictions"], [])
 
 
 class UpdatedTimeTests(unittest.TestCase):

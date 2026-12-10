@@ -38,8 +38,9 @@ def validate(config):
         for key in ("stop_id", "destination_stop_id"):
             if not re.fullmatch(r"\d{7}", journey[key]):
                 raise ValueError("Set seven-digit stop IDs")
-        if "gtfs_destination_stop_id" in journey and not re.fullmatch(r"\d{1,7}", str(journey["gtfs_destination_stop_id"])):
-            raise ValueError("gtfs_destination_stop_id must be the GTFS stop_id (stops.txt), not the stop code")
+        for key in ("gtfs_stop_id", "gtfs_destination_stop_id"):
+            if key in journey and not re.fullmatch(r"\d{1,7}", str(journey[key])):
+                raise ValueError(f"{key} must be the stop_id from WMATA's GTFS stops.txt")
         if not journey["direction_text"].strip():
             raise ValueError("Set exact WMATA direction text")
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", journey["color"]):
@@ -152,19 +153,28 @@ def trip_updates(raw, routes):
     return stamp, trips
 
 
-def destination_rows(feed, journey):
-    """Express a trip-update feed as next-bus-style rows at the destination stop, for pair()."""
+def stop_rows(feed, journey, stop, drop_departed=False):
+    """Express a trip-update feed as next-bus-style rows at one stop, for pair()."""
     stamp, trips = feed
-    stop = str(journey["gtfs_destination_stop_id"])
+    stop = str(stop)
     rows_ = []
     for trip, updates in trips.items():
         for vehicle, stops in updates:
-            if stop in stops:
+            # A bus that has already left the boarding stop is not catchable.
+            if stop in stops and not (drop_departed and stops[stop] < stamp - 30):
                 rows_.append({"RouteID": journey["route"], "DirectionText": journey["direction_text"],
                               "TripID": trip, "VehicleID": vehicle,
                               "ArrivalTime": datetime.fromtimestamp(stops[stop]).astimezone(),
                               "Minutes": max(0, round((stops[stop] - stamp) / 60))})
     return {"Predictions": rows_}
+
+
+def destination_rows(feed, journey):
+    return stop_rows(feed, journey, journey["gtfs_destination_stop_id"])
+
+
+def boarding_rows(feed, journey):
+    return stop_rows(feed, journey, journey["gtfs_stop_id"], drop_departed=True)
 
 
 SPARE_TRIPS = 4  # two shown, two spares for buses that become too close between polls
@@ -185,7 +195,7 @@ def pair(origin, destination, journey, origin_at, destination_at):
             continue
         if trip:
             seen.add(trip)
-        arrival_at = origin_at + timedelta(minutes=item["Minutes"])
+        arrival_at = item.get("ArrivalTime") or origin_at + timedelta(minutes=item["Minutes"])
         matches = [candidate for candidate in downstream
                    if trip and identifier(candidate.get("TripID")) == trip]
         dropoff_at = None
@@ -210,7 +220,10 @@ FEED_MAX_AGE = 120  # seconds; older trip updates are not trusted for destinatio
 
 def collect(journeys, key, fetch, fetch_trips=None):
     use_feed = fetch_trips is not None and all("gtfs_destination_stop_id" in j for j in journeys)
-    keys = ("stop_id",) if use_feed else ("stop_id", "destination_stop_id")
+    # With both GTFS stop IDs, every time comes from the trip-update feed and WMATA's
+    # older next-bus API is not called at all (it also lists only ~3 buses per stop).
+    feed_only = use_feed and all("gtfs_stop_id" in j for j in journeys)
+    keys = () if feed_only else ("stop_id",) if use_feed else ("stop_id", "destination_stop_id")
     stops = {j[k] for j in journeys for k in keys}
     def get(stop):
         try:
@@ -224,7 +237,7 @@ def collect(journeys, key, fetch, fetch_trips=None):
             stamp, trips = trip_updates(fetch_trips(key), {j["route"] for j in journeys})
             age = datetime.now().timestamp() - stamp
             if not -60 <= age <= FEED_MAX_AGE:
-                LOG.warning("Trip update feed is stale (%ds); destination times hidden", age)
+                LOG.warning("Trip update feed is stale (%ds)", age)
                 return None
             return stamp, trips
         except Exception as exc:
@@ -234,9 +247,13 @@ def collect(journeys, key, fetch, fetch_trips=None):
         feed_job = pool.submit(get_feed) if use_feed else None
         fetched = dict(zip(stops, pool.map(get, stops)))
         feed = feed_job.result() if feed_job else None
+        fetched_at = datetime.now().astimezone()
     snapshots = []
     for journey in journeys:
-        origin, at = fetched[journey["stop_id"]]
+        if feed_only:
+            origin, at = (boarding_rows(feed, journey) if feed else None), fetched_at
+        else:
+            origin, at = fetched[journey["stop_id"]]
         if use_feed:
             destination = destination_rows(feed, journey) if feed else None
             destination_at = datetime.fromtimestamp(feed[0]).astimezone() if feed else at
